@@ -8,7 +8,8 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "acp:smoke": "tsx src/scripts/acp-smoke.ts"
+    "acp:smoke": "tsx src/scripts/acp-smoke.ts",
+    "acp:cancel": "tsx src/scripts/acp-cancel-smoke.ts"
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "^0.33.1",
