@@ -60,6 +60,9 @@ importers:
 
   packages/web:
     dependencies:
+      '@agentclientprotocol/sdk':
+        specifier: ^0.21.0
+        version: 0.21.0(zod@4.4.3)
       '@holler/shared':
         specifier: workspace:*
         version: link:../shared

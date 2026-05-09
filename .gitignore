@@ -8,3 +8,4 @@ build/
 .vite/
 .turbo/
 coverage/
+*.tsbuildinfo

@@ -1,0 +1,180 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  type ReactNode,
+} from "react";
+import type { ClientMessage, ServerMessage } from "@holler/shared";
+import {
+  initialState,
+  reducer,
+  type State,
+} from "./state";
+
+interface Actions {
+  openWorkspace: (name: string) => void;
+  sendPrompt: (text: string) => void;
+  cancel: () => void;
+  respondPermission: (requestId: string, optionId: string | null) => void;
+  queueAdd: (text: string) => void;
+  queueRemove: (id: string) => void;
+  queueClear: () => void;
+  popNextFromQueue: () => void;
+  setPreviewUrl: (url: string) => void;
+  setWorkspaceName: (name: string) => void;
+  setVoiceMuted: (muted: boolean) => void;
+  setVoiceConnected: (connected: boolean) => void;
+  systemMessage: (text: string) => void;
+}
+
+const StateCtx = createContext<State | null>(null);
+const ActionsCtx = createContext<Actions | null>(null);
+
+export function HollerProvider({ children }: { children: ReactNode }) {
+  const [state, dispatch] = useReducer(reducer, initialState);
+  const wsRef = useRef<WebSocket | null>(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const send = useCallback((msg: ClientMessage) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      console.warn("[holler] WS not open, dropping message", msg);
+      return;
+    }
+    ws.send(JSON.stringify(msg));
+  }, []);
+
+  const connect = useCallback(() => {
+    if (wsRef.current) return;
+    dispatch({ type: "set_status", status: "connecting" });
+    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
+    const ws = new WebSocket(url);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      dispatch({ type: "set_status", status: "connected" });
+    };
+    ws.onclose = () => {
+      wsRef.current = null;
+      dispatch({ type: "set_status", status: "disconnected" });
+    };
+    ws.onerror = () => {
+      dispatch({ type: "error", message: "WebSocket error" });
+    };
+    ws.onmessage = (e) => {
+      const msg = JSON.parse(e.data) as ServerMessage;
+      switch (msg.type) {
+        case "workspace_opened":
+          dispatch({
+            type: "workspace_opened",
+            sessionId: msg.sessionId,
+            workspacePath: msg.workspacePath,
+          });
+          break;
+        case "session_update":
+          dispatch({ type: "session_update", update: msg.update });
+          break;
+        case "permission_request":
+          dispatch({
+            type: "permission_request",
+            pending: { requestId: msg.requestId, payload: msg.payload },
+          });
+          break;
+        case "prompt_complete":
+          dispatch({ type: "prompt_complete", stopReason: msg.stopReason });
+          // Auto-pull from queue if there's more work and stop wasn't a cancel.
+          if (msg.stopReason !== "cancelled") {
+            const next = stateRef.current.queue[0];
+            if (next) {
+              dispatch({ type: "queue_remove", id: next.id });
+              dispatch({ type: "prompt_started", text: next.text });
+              send({ type: "send_prompt", text: next.text });
+            }
+          }
+          break;
+        case "error":
+          dispatch({ type: "error", message: msg.message });
+          break;
+        case "pong":
+          break;
+      }
+    };
+  }, [send]);
+
+  useEffect(() => {
+    connect();
+    return () => {
+      wsRef.current?.close();
+      wsRef.current = null;
+    };
+  }, [connect]);
+
+  const actions: Actions = useMemo(
+    () => ({
+      openWorkspace: (name: string) => {
+        dispatch({ type: "set_status", status: "opening_workspace" });
+        send({ type: "open_workspace", name });
+      },
+      sendPrompt: (text: string) => {
+        if (stateRef.current.status === "prompting") {
+          // Queue it instead so we don't drop the prompt.
+          dispatch({ type: "queue_add", text });
+          return;
+        }
+        dispatch({ type: "prompt_started", text });
+        send({ type: "send_prompt", text });
+      },
+      cancel: () => {
+        dispatch({ type: "set_status", status: "cancelling" });
+        send({ type: "cancel" });
+      },
+      respondPermission: (requestId, optionId) => {
+        dispatch({ type: "permission_resolved" });
+        send({ type: "permission_response", requestId, optionId });
+      },
+      queueAdd: (text) => dispatch({ type: "queue_add", text }),
+      queueRemove: (id) => dispatch({ type: "queue_remove", id }),
+      queueClear: () => dispatch({ type: "queue_clear" }),
+      popNextFromQueue: () => {
+        const next = stateRef.current.queue[0];
+        if (!next) return;
+        if (stateRef.current.status !== "ready") return;
+        dispatch({ type: "queue_remove", id: next.id });
+        dispatch({ type: "prompt_started", text: next.text });
+        send({ type: "send_prompt", text: next.text });
+      },
+      setPreviewUrl: (url) => dispatch({ type: "set_preview_url", url }),
+      setWorkspaceName: (name) =>
+        dispatch({ type: "set_workspace_name", name }),
+      setVoiceMuted: (muted) => dispatch({ type: "set_voice_muted", muted }),
+      setVoiceConnected: (connected) =>
+        dispatch({ type: "set_voice_connected", connected }),
+      systemMessage: (text) => dispatch({ type: "system_message", text }),
+    }),
+    [send],
+  );
+
+  return (
+    <StateCtx.Provider value={state}>
+      <ActionsCtx.Provider value={actions}>{children}</ActionsCtx.Provider>
+    </StateCtx.Provider>
+  );
+}
+
+export function useHollerState(): State {
+  const ctx = useContext(StateCtx);
+  if (!ctx) throw new Error("useHollerState must be used within HollerProvider");
+  return ctx;
+}
+
+export function useHollerActions(): Actions {
+  const ctx = useContext(ActionsCtx);
+  if (!ctx)
+    throw new Error("useHollerActions must be used within HollerProvider");
+  return ctx;
+}
