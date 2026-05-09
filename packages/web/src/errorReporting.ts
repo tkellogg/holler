@@ -20,8 +20,33 @@ type LogEntry = {
   [key: string]: unknown;
 };
 
+// In-memory ring buffer so the UI can surface recent diagnostic events
+// without the user having to read a file off disk.
+type RingEntry = LogEntry & { ts: number };
+const RING_SIZE = 200;
+const ring: RingEntry[] = [];
+const ringSubscribers = new Set<() => void>();
+
+function pushToRing(entry: LogEntry): void {
+  ring.push({ ...entry, ts: Date.now() });
+  if (ring.length > RING_SIZE) ring.splice(0, ring.length - RING_SIZE);
+  for (const fn of ringSubscribers) fn();
+}
+
+export function getRecentLogs(): readonly RingEntry[] {
+  return ring;
+}
+
+export function subscribeRecentLogs(fn: () => void): () => void {
+  ringSubscribers.add(fn);
+  return () => {
+    ringSubscribers.delete(fn);
+  };
+}
+
 /** Send a structured event to the server log. Best-effort. */
 export function logToServer(entry: LogEntry): void {
+  pushToRing(entry);
   post(entry);
 }
 
@@ -102,6 +127,33 @@ export function installErrorReporting() {
     });
   };
 
+  // Page lifecycle hooks. These are the events most likely to disrupt a
+  // WebRTC session that we'd otherwise have no record of.
+  document.addEventListener("visibilitychange", () => {
+    pushToRing({ kind: "page.visibility", message: document.visibilityState });
+    post({ kind: "page.visibility", message: document.visibilityState });
+  });
+  window.addEventListener("pagehide", (e: PageTransitionEvent) => {
+    pushToRing({
+      kind: "page.pagehide",
+      message: `persisted=${e.persisted}`,
+    });
+    post({ kind: "page.pagehide", message: `persisted=${e.persisted}` });
+  });
+  window.addEventListener("beforeunload", () => {
+    pushToRing({ kind: "page.beforeunload" });
+    post({ kind: "page.beforeunload" });
+  });
+  window.addEventListener("online", () => {
+    pushToRing({ kind: "net.online" });
+    post({ kind: "net.online" });
+  });
+  window.addEventListener("offline", () => {
+    pushToRing({ kind: "net.offline" });
+    post({ kind: "net.offline" });
+  });
+
   // Beacon a "boot" event so we can confirm the bundle loaded at all.
+  pushToRing({ kind: "boot", message: "errorReporting installed" });
   post({ kind: "boot", message: "errorReporting installed" });
 }

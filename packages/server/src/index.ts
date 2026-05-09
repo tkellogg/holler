@@ -125,8 +125,34 @@ async function start() {
 
   await fastify.listen({ port: PORT, host: "127.0.0.1" });
   fastify.log.info(
-    `Holler server listening on http://127.0.0.1:${PORT}, logs → ${LOGS_DIR}/`,
+    {
+      pid: process.pid,
+      ppid: process.ppid,
+      startedAt: new Date().toISOString(),
+      execArgv: process.execArgv,
+      argv: process.argv,
+    },
+    `[boot] Holler server listening on http://127.0.0.1:${PORT}, logs → ${LOGS_DIR}/`,
   );
+
+  // Trip-wires for understanding restarts/exits. tsx watch and pnpm dev
+  // both wrap the process; the user wants to see what's actually killing
+  // the server when it dies.
+  const exitReasons = ["SIGTERM", "SIGINT", "SIGHUP", "SIGUSR2", "exit"];
+  for (const sig of exitReasons) {
+    process.on(sig, (code?: number | string) => {
+      logger.warn(
+        { pid: process.pid, signal: sig, code },
+        `[shutdown] received ${sig}`,
+      );
+    });
+  }
+  process.on("uncaughtException", (err) => {
+    logger.error({ err: err.stack ?? err.message }, "[uncaught] exception");
+  });
+  process.on("unhandledRejection", (reason) => {
+    logger.error({ reason: String(reason) }, "[uncaught] unhandled rejection");
+  });
 }
 
 function handleConnection(ws: WebSocket) {
