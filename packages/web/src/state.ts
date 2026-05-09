@@ -50,6 +50,7 @@ export interface State {
   voiceMuted: boolean;
   voiceConnected: boolean;
   voice: string;
+  voiceActivity: "idle" | "speaking" | "user_speaking" | "interrupted";
 }
 
 export const initialState: State = {
@@ -66,6 +67,7 @@ export const initialState: State = {
   voiceMuted: false,
   voiceConnected: false,
   voice: "marin",
+  voiceActivity: "idle",
 };
 
 export type Action =
@@ -85,6 +87,7 @@ export type Action =
   | { type: "set_voice_muted"; muted: boolean }
   | { type: "set_voice_connected"; connected: boolean }
   | { type: "set_voice"; voice: string }
+  | { type: "set_voice_activity"; activity: State["voiceActivity"] }
   | { type: "system_message"; text: string };
 
 let nextEntryId = 0;
@@ -198,6 +201,8 @@ export function reducer(state: State, action: Action): State {
       return { ...state, voiceConnected: action.connected };
     case "set_voice":
       return { ...state, voice: action.voice };
+    case "set_voice_activity":
+      return { ...state, voiceActivity: action.activity };
     case "system_message":
       return {
         ...state,

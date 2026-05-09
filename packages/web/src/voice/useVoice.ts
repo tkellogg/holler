@@ -235,6 +235,68 @@ export function useVoice(): VoiceController {
 
     const session = new RealtimeSession(agent);
     sessionRef.current = session;
+
+    // Surface tool calls, errors, and audio activity so the user can SEE
+    // what the voice agent is doing (and not doing) at every moment.
+    session.on("agent_tool_start", (_ctx, _agent, toolDef, details) => {
+      const args = (details.toolCall as { arguments?: unknown }).arguments;
+      const argStr =
+        typeof args === "string" ? args : JSON.stringify(args ?? {});
+      logToServer({
+        kind: "agent.tool_start",
+        tool: toolDef.name,
+        args: argStr,
+      });
+      actions.systemMessage(`→ ${toolDef.name}(${argStr})`);
+    });
+    session.on("agent_tool_end", (_ctx, _agent, toolDef, result) => {
+      const r = String(result ?? "");
+      logToServer({ kind: "agent.tool_end", tool: toolDef.name, result: r });
+      actions.systemMessage(`✓ ${toolDef.name}: ${r}`);
+    });
+    session.on("error", (e) => {
+      const err = (e as { error: unknown }).error;
+      const message = err instanceof Error ? err.message : String(err);
+      const stack = err instanceof Error ? err.stack : undefined;
+      logToServer({ kind: "agent.error", message, stack });
+      actions.systemMessage(`Voice error: ${message}`);
+    });
+    session.on("audio_start", () => {
+      actions.setVoiceActivity("speaking");
+    });
+    session.on("audio_stopped", () => {
+      actions.setVoiceActivity("idle");
+    });
+    session.on("audio_interrupted", () => {
+      logToServer({ kind: "agent.audio_interrupted" });
+      actions.setVoiceActivity("interrupted");
+    });
+
+    // Raw transport events let us see what the user said (transcription) and
+    // when the model decides not to call a tool / respond at all.
+    session.on("transport_event", (event) => {
+      const type = (event as { type?: string }).type;
+      if (
+        type === "conversation.item.input_audio_transcription.completed" &&
+        typeof (event as { transcript?: unknown }).transcript === "string"
+      ) {
+        const transcript = (event as { transcript: string }).transcript.trim();
+        if (transcript) {
+          logToServer({ kind: "user.transcript", message: transcript });
+          actions.systemMessage(`You: "${transcript}"`);
+        }
+      } else if (type === "input_audio_buffer.speech_started") {
+        actions.setVoiceActivity("user_speaking");
+      } else if (type === "input_audio_buffer.speech_stopped") {
+        actions.setVoiceActivity("idle");
+      } else if (type === "error") {
+        const err = (event as { error?: unknown }).error;
+        const message = err instanceof Error ? err.message : JSON.stringify(err);
+        logToServer({ kind: "transport.error", message });
+        actions.systemMessage(`Transport error: ${message}`);
+      }
+    });
+
     try {
       await session.connect({ apiKey });
       actions.setVoiceConnected(true);

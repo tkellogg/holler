@@ -3,9 +3,27 @@ import { useVoice } from "../voice/useVoice";
 import { VOICES } from "../voice/voices";
 
 export function VoiceControls() {
-  const { voiceConnected, voiceMuted, voice } = useHollerState();
+  const { voiceConnected, voiceMuted, voice, voiceActivity } =
+    useHollerState();
   const { setVoice } = useHollerActions();
   const { start, stop, toggleMute } = useVoice();
+
+  const activityColor =
+    voiceActivity === "speaking"
+      ? "#34c759"
+      : voiceActivity === "interrupted"
+        ? "#ff9500"
+        : voiceActivity === "user_speaking"
+          ? "#007aff"
+          : "#8e8e93";
+  const activityLabel =
+    voiceActivity === "speaking"
+      ? `Speaking — ${voice}`
+      : voiceActivity === "interrupted"
+        ? "Interrupted"
+        : voiceMuted
+          ? "Muted"
+          : `Listening — ${voice}`;
 
   return (
     <div className="section">
@@ -52,12 +70,37 @@ export function VoiceControls() {
           </button>
         )}
       </div>
-      <div style={{ fontSize: 11, color: "#8e8e93", marginTop: 4 }}>
-        {voiceConnected
-          ? voiceMuted
-            ? "Muted"
-            : `Listening — ${voice}`
-          : "Pick a voice, then click Connect mic"}
+      <div
+        style={{
+          fontSize: 11,
+          color: "#8e8e93",
+          marginTop: 4,
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+        }}
+      >
+        {voiceConnected ? (
+          <>
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: "50%",
+                background: activityColor,
+                display: "inline-block",
+                boxShadow:
+                  voiceActivity === "speaking"
+                    ? `0 0 6px ${activityColor}`
+                    : "none",
+                transition: "background 0.15s, box-shadow 0.15s",
+              }}
+            />
+            {activityLabel}
+          </>
+        ) : (
+          "Pick a voice, then click Connect mic"
+        )}
       </div>
     </div>
   );
