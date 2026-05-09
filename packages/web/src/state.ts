@@ -32,7 +32,7 @@ export interface TranscriptEntry {
   // "agent" = streamed assistant text from the coding agent.
   // "thought" = agent thought chunk.
   // "system" = local notices ("workspace opened", "cancelled", ...).
-  kind: "user" | "agent" | "thought" | "system";
+  kind: "user" | "agent" | "thought" | "system" | "error";
   text: string;
 }
 
@@ -90,8 +90,12 @@ export type Action =
   | { type: "set_voice_activity"; activity: State["voiceActivity"] }
   | { type: "system_message"; text: string };
 
+// IDs must stay unique even after HMR reloads this module. Using a stable
+// per-page-load anchor + monotonic counter avoids collisions with entries
+// produced by an earlier instance of this module.
+const ID_ANCHOR = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 let nextEntryId = 0;
-const eid = () => `e${++nextEntryId}`;
+const eid = () => `${ID_ANCHOR}-${++nextEntryId}`;
 
 export function reducer(state: State, action: Action): State {
   switch (action.type) {
@@ -177,11 +181,12 @@ export function reducer(state: State, action: Action): State {
     case "error":
       return {
         ...state,
-        status: "error",
+        // Don't pin status to "error" forever — a transient failure shouldn't
+        // make the input fields disappear. Leave whatever status was set.
         errorMessage: action.message,
         transcript: [
           ...state.transcript,
-          { id: eid(), kind: "system", text: `Error: ${action.message}` },
+          { id: eid(), kind: "error", text: action.message },
         ],
       };
     case "queue_add":

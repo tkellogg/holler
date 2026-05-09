@@ -130,6 +130,14 @@ button {
   text-align: center;
   font-style: italic;
 }
+.entry.error {
+  background: #ffebe9;
+  color: #b00020;
+  border-left: 3px solid #ff3b30;
+  font-size: 12px;
+  padding: 6px 10px;
+  font-weight: 500;
+}
 
 .tool-list {
   list-style: none;

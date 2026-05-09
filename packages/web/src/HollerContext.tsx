@@ -40,13 +40,18 @@ const ActionsCtx = createContext<Actions | null>(null);
 export function HollerProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const wsRef = useRef<WebSocket | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectAttemptRef = useRef(0);
+  const explicitlyClosedRef = useRef(false);
   const stateRef = useRef(state);
   stateRef.current = state;
 
   const send = useCallback((msg: ClientMessage) => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
-      console.warn("[holler] WS not open, dropping message", msg);
+      const m = `WebSocket disconnected — message dropped: ${msg.type}`;
+      logToServer({ kind: "ws.send_dropped", message: m });
+      dispatch({ type: "error", message: m });
       return;
     }
     ws.send(JSON.stringify(msg));
@@ -54,6 +59,7 @@ export function HollerProvider({ children }: { children: ReactNode }) {
 
   const connect = useCallback(() => {
     if (wsRef.current) return;
+    explicitlyClosedRef.current = false;
     dispatch({ type: "set_status", status: "connecting" });
     const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
     const ws = new WebSocket(url);
@@ -61,6 +67,7 @@ export function HollerProvider({ children }: { children: ReactNode }) {
 
     ws.onopen = () => {
       logToServer({ kind: "ws.open", message: url });
+      reconnectAttemptRef.current = 0;
       dispatch({ type: "set_status", status: "connected" });
     };
     ws.onclose = (e) => {
@@ -70,6 +77,19 @@ export function HollerProvider({ children }: { children: ReactNode }) {
         message: `code=${e.code} reason=${e.reason} wasClean=${e.wasClean}`,
       });
       dispatch({ type: "set_status", status: "disconnected" });
+      if (!explicitlyClosedRef.current) {
+        // Backoff: 0.5s, 1s, 2s, 4s, capped at 5s. Server restarts during
+        // dev (tsx watch) drop the WS — without this the page sits silently
+        // disconnected and tool calls fail.
+        const attempt = ++reconnectAttemptRef.current;
+        const delay = Math.min(500 * 2 ** (attempt - 1), 5000);
+        if (reconnectTimerRef.current)
+          clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = setTimeout(() => {
+          reconnectTimerRef.current = null;
+          connect();
+        }, delay);
+      }
     };
     ws.onerror = (e) => {
       logToServer({
@@ -121,6 +141,11 @@ export function HollerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     connect();
     return () => {
+      explicitlyClosedRef.current = true;
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       wsRef.current?.close();
       wsRef.current = null;
     };
