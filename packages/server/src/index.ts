@@ -6,11 +6,13 @@ import { dirname, resolve } from "node:path";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 loadEnv({ path: resolve(__dirname, "../../../.env") });
 
-import { mkdir } from "node:fs/promises";
+import { appendFile, mkdir } from "node:fs/promises";
+import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
 import websocket from "@fastify/websocket";
+import pino from "pino";
 import type { WebSocket } from "ws";
 import type {
   ClientMessage,
@@ -21,16 +23,44 @@ import { AcpSession } from "./acp-session.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 const PROJECTS_ROOT = join(homedir(), "Holler", "projects");
+const LOGS_DIR = resolve(__dirname, "../../../logs");
+mkdirSync(LOGS_DIR, { recursive: true });
+
+const logger = pino(
+  { level: "info" },
+  pino.multistream([
+    { stream: process.stdout },
+    {
+      stream: pino.destination({
+        dest: join(LOGS_DIR, "server.log"),
+        sync: false,
+        mkdir: true,
+      }),
+    },
+  ]),
+);
 
 function isSafeWorkspaceName(name: string): boolean {
   return /^[a-zA-Z0-9._-]{1,64}$/.test(name) && name !== "." && name !== "..";
 }
 
 async function start() {
-  const fastify = Fastify({ logger: { level: "info" } });
+  const fastify = Fastify({ loggerInstance: logger });
   await fastify.register(websocket);
 
   fastify.get("/healthz", async () => ({ ok: true }));
+
+  // Browser error sink. The web app POSTs uncaught errors, unhandled
+  // rejections, and console.error/warn here so they land on disk.
+  fastify.post("/api/log", async (req) => {
+    const body = req.body as Record<string, unknown> | undefined;
+    const line = JSON.stringify({
+      ts: new Date().toISOString(),
+      ...(body ?? {}),
+    });
+    await appendFile(join(LOGS_DIR, "browser.log"), line + "\n");
+    return { ok: true };
+  });
 
   // OpenAI ephemeral key endpoint for the browser Realtime SDK.
   // The browser exchanges this short-lived token for a WebRTC session with
@@ -69,7 +99,9 @@ async function start() {
   });
 
   await fastify.listen({ port: PORT, host: "127.0.0.1" });
-  fastify.log.info(`Holler server listening on http://127.0.0.1:${PORT}`);
+  fastify.log.info(
+    `Holler server listening on http://127.0.0.1:${PORT}, logs → ${LOGS_DIR}/`,
+  );
 }
 
 function handleConnection(ws: WebSocket) {
