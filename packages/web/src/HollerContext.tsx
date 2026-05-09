@@ -14,6 +14,7 @@ import {
   reducer,
   type State,
 } from "./state";
+import { logToServer } from "./errorReporting";
 
 interface Actions {
   openWorkspace: (name: string) => void;
@@ -57,13 +58,22 @@ export function HollerProvider({ children }: { children: ReactNode }) {
     wsRef.current = ws;
 
     ws.onopen = () => {
+      logToServer({ kind: "ws.open", message: url });
       dispatch({ type: "set_status", status: "connected" });
     };
-    ws.onclose = () => {
+    ws.onclose = (e) => {
       wsRef.current = null;
+      logToServer({
+        kind: "ws.close",
+        message: `code=${e.code} reason=${e.reason} wasClean=${e.wasClean}`,
+      });
       dispatch({ type: "set_status", status: "disconnected" });
     };
-    ws.onerror = () => {
+    ws.onerror = (e) => {
+      logToServer({
+        kind: "ws.error",
+        message: (e as ErrorEvent).message ?? "(no message on Event)",
+      });
       dispatch({ type: "error", message: "WebSocket error" });
     };
     ws.onmessage = (e) => {
@@ -154,7 +164,10 @@ export function HollerProvider({ children }: { children: ReactNode }) {
       setVoiceMuted: (muted) => dispatch({ type: "set_voice_muted", muted }),
       setVoiceConnected: (connected) =>
         dispatch({ type: "set_voice_connected", connected }),
-      systemMessage: (text) => dispatch({ type: "system_message", text }),
+      systemMessage: (text) => {
+        logToServer({ kind: "systemMessage", message: text });
+        dispatch({ type: "system_message", text });
+      },
     }),
     [send],
   );

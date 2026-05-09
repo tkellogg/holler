@@ -17,7 +17,13 @@ type LogEntry = {
   reason?: string | undefined;
   url?: string | undefined;
   userAgent?: string | undefined;
+  [key: string]: unknown;
 };
+
+/** Send a structured event to the server log. Best-effort. */
+export function logToServer(entry: LogEntry): void {
+  post(entry);
+}
 
 function post(entry: LogEntry) {
   if (posting) return;

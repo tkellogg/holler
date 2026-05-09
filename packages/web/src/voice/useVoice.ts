@@ -6,6 +6,7 @@ import {
   tool,
 } from "@openai/agents/realtime";
 import { useHollerActions, useHollerState } from "../HollerContext";
+import { logToServer } from "../errorReporting";
 
 const VOICE_INSTRUCTIONS = `
 You are the voice conductor for Holler — a tool that lets the user build web apps by talking.
@@ -184,18 +185,36 @@ export function useVoice(): VoiceController {
 
   const start = useCallback(async () => {
     if (sessionRef.current) return;
-    const r = await fetch("/api/realtime/session", { method: "POST" });
-    if (!r.ok) {
-      const msg = await r.text();
-      actions.systemMessage(`Voice connect failed: ${msg}`);
+    const reportFailure = (where: string, err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      const stack = err instanceof Error ? err.stack : undefined;
+      logToServer({ kind: "voice.connect_error", where, message, stack });
+      actions.systemMessage(`Voice connect failed (${where}): ${message}`);
+    };
+
+    logToServer({ kind: "voice.connect_start" });
+
+    // Server returns OpenAI's response verbatim; new endpoint returns
+    // { value, expires_at, ... }, old endpoint returned { client_secret: { value } }.
+    let json: { value?: string; client_secret?: { value?: string } };
+    try {
+      const r = await fetch("/api/realtime/session", { method: "POST" });
+      if (!r.ok) {
+        reportFailure("ephemeral_token", new Error(`HTTP ${r.status}: ${await r.text()}`));
+        return;
+      }
+      json = await r.json();
+    } catch (err) {
+      reportFailure("ephemeral_token_fetch", err);
       return;
     }
-    const json = (await r.json()) as { client_secret?: { value?: string } };
-    const apiKey = json.client_secret?.value;
+
+    const apiKey = json.value ?? json.client_secret?.value;
     if (!apiKey) {
-      actions.systemMessage(`Voice connect failed: no client_secret in response`);
+      reportFailure("ephemeral_token", new Error(`no ek_ key in response: ${JSON.stringify(json).slice(0, 200)}`));
       return;
     }
+
     const session = new RealtimeSession(agent);
     sessionRef.current = session;
     try {
@@ -204,7 +223,7 @@ export function useVoice(): VoiceController {
       actions.systemMessage("Voice connected.");
     } catch (err) {
       sessionRef.current = null;
-      actions.systemMessage(`Voice connect failed: ${(err as Error).message}`);
+      reportFailure("session.connect", err);
     }
   }, [agent, actions]);
 

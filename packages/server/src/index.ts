@@ -63,9 +63,12 @@ async function start() {
   });
 
   // OpenAI ephemeral key endpoint for the browser Realtime SDK.
-  // The browser exchanges this short-lived token for a WebRTC session with
-  // OpenAI directly; the long-lived OPENAI_API_KEY never leaves the server.
-  fastify.post("/api/realtime/session", async (req, reply) => {
+  // Uses the current /v1/realtime/client_secrets endpoint, which mints a key
+  // scoped to the new /v1/realtime/calls flow that @openai/agents-realtime uses.
+  // (The older /v1/realtime/sessions endpoint mints a key the WebRTC `calls`
+  // endpoint rejects, leading to a non-SDP body and a "SIPCC Failed to parse
+  // SDP" crash in Firefox.)
+  fastify.post("/api/realtime/session", async (_req, reply) => {
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) {
       reply.code(500);
@@ -73,20 +76,35 @@ async function start() {
     }
     const model = process.env.OPENAI_REALTIME_MODEL ?? "gpt-realtime";
     try {
-      const r = await fetch("https://api.openai.com/v1/realtime/sessions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
+      const r = await fetch(
+        "https://api.openai.com/v1/realtime/client_secrets",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            session: {
+              type: "realtime",
+              model,
+            },
+          }),
         },
-        body: JSON.stringify({ model, voice: "alloy" }),
-      });
+      );
+      const bodyText = await r.text();
       if (!r.ok) {
+        fastify.log.error(
+          { status: r.status, body: bodyText },
+          "/v1/realtime/client_secrets failed",
+        );
         reply.code(r.status);
-        return { error: await r.text() };
+        return { error: bodyText };
       }
-      return await r.json();
+      reply.header("content-type", "application/json");
+      return bodyText;
     } catch (err) {
+      fastify.log.error({ err }, "realtime/client_secrets fetch threw");
       reply.code(500);
       return { error: (err as Error).message };
     }
