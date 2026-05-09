@@ -82,9 +82,11 @@ export function useVoice(): VoiceController {
     // bidirectional traffic.
     heartbeatRef.current = setInterval(() => {
       try {
+        // session.type is required even on no-op updates; without it the
+        // server replies "Missing required parameter: 'session.type'".
         session.transport.sendEvent({
           type: "session.update",
-          session: {},
+          session: { type: "realtime" },
         });
         logToServer({ kind: "voice.heartbeat" });
       } catch (err) {
