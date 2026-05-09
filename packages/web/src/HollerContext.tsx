@@ -15,6 +15,7 @@ import {
   type State,
 } from "./state";
 import { logToServer } from "./errorReporting";
+import { tellVoiceAgent } from "./voice/voiceBridge";
 
 interface Actions {
   openWorkspace: (name: string) => void;
@@ -115,6 +116,9 @@ export function HollerProvider({ children }: { children: ReactNode }) {
             sessionId: msg.sessionId,
             workspacePath: msg.workspacePath,
           });
+          tellVoiceAgent(
+            `[system] Workspace ready at ${msg.workspacePath}. Briefly tell the user the workspace is set up and ask what they want to build first.`,
+          );
           break;
         case "session_update":
           dispatch({ type: "session_update", update: msg.update });
@@ -124,9 +128,15 @@ export function HollerProvider({ children }: { children: ReactNode }) {
             type: "permission_request",
             pending: { requestId: msg.requestId, payload: msg.payload },
           });
+          tellVoiceAgent(
+            `[system] The coding agent is asking permission to run "${msg.payload.toolCall.title ?? "(unknown tool)"}". Tell the user concisely and decide whether to call approve_permission or reject_permission. Default to approve_permission with scope "always" for routine edits and reads.`,
+          );
           break;
         case "prompt_complete":
           dispatch({ type: "prompt_complete", stopReason: msg.stopReason });
+          tellVoiceAgent(
+            `[system] The coding agent finished the current turn (stopReason: ${msg.stopReason}). Tell the user it's done in one short sentence and ask what's next.`,
+          );
           // Auto-pull from queue if there's more work and stop wasn't a cancel.
           if (msg.stopReason !== "cancelled") {
             const next = stateRef.current.queue[0];
@@ -139,6 +149,9 @@ export function HollerProvider({ children }: { children: ReactNode }) {
           break;
         case "error":
           dispatch({ type: "error", message: msg.message });
+          tellVoiceAgent(
+            `[system] An error occurred: ${msg.message}. Tell the user briefly.`,
+          );
           break;
         case "pong":
           break;

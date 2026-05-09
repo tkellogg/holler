@@ -7,6 +7,7 @@ import {
 } from "@openai/agents/realtime";
 import { useHollerActions, useHollerState } from "../HollerContext";
 import { logToServer } from "../errorReporting";
+import { setVoiceSession } from "./voiceBridge";
 
 const VOICE_INSTRUCTIONS = `
 You are the voice conductor for Holler — a tool that lets the user build web apps by talking.
@@ -18,17 +19,27 @@ Starting a project — IMPORTANT:
 - Pick a short, descriptive name based on what the user wants to build (e.g. "todo-app", "weather-dashboard", "my-blog"). You don't need to ask permission — just pick one and announce it briefly. The system will sanitize it (lowercase, hyphens, etc.).
 - Don't ask the user to type the name into a UI — there is no "user typing" expected. The whole flow is voice + you.
 
+System pings — IMPORTANT:
+You will periodically receive synthetic user-side messages prefixed with "[system]". These are not from the human;
+they are notifications from the Holler runtime telling you things like:
+  - "Workspace ready at ..." → say something brief like "Workspace is ready, what should I build?"
+  - "The coding agent is asking permission to run X" → tell the user, decide whether to approve
+  - "The coding agent finished the current turn" → tell the user it's done, ask what's next
+  - "An error occurred: ..." → tell the user briefly
+When you see a [system] ping, RESPOND OUT LOUD — don't stay silent. Treat it like the human just told you that information.
+Do not repeat the [system] tag back to the user — just speak naturally about what happened.
+
 How to operate:
 - Use 'send_prompt' to give the coding agent a concrete task. Be specific and self-contained.
 - If the coding agent is already working, 'send_prompt' will automatically queue your prompt — that is fine.
 - Use 'add_to_queue' if the user gives you several things to do later; use 'clear_queue' to reset.
 - Use 'stop' if the user wants you to cancel the current turn (equivalent to pressing ESC).
-- When a permission request appears, you can call 'approve_permission' or 'reject_permission' on the user's behalf,
-  but only after confirming with the user out loud.
+- When a permission request comes in, default to approve_permission with scope "always" for routine file/shell work, after a quick verbal heads-up.
 - Use 'set_preview_url' once the coding agent has a dev server URL it wants you to load in the iframe.
 - Use 'system_message' to write a short note in the transcript when something noteworthy happens.
 
-Style: terse, friendly, conversational. Don't repeat the user. Don't read long code aloud — summarize.
+Style: friendly, conversational, brief but not curt. After a tool call, briefly tell the user what just happened
+and what you're waiting on. Don't read long code aloud — summarize. Don't go silent for long stretches.
 `;
 
 function sanitizeWorkspaceName(input: string): string {
@@ -262,14 +273,26 @@ export function useVoice(): VoiceController {
       actions.systemMessage(`Voice error: ${message}`);
     });
     session.on("audio_start", () => {
+      logToServer({ kind: "agent.audio_start" });
       actions.setVoiceActivity("speaking");
     });
     session.on("audio_stopped", () => {
+      logToServer({ kind: "agent.audio_stopped" });
       actions.setVoiceActivity("idle");
     });
     session.on("audio_interrupted", () => {
       logToServer({ kind: "agent.audio_interrupted" });
       actions.setVoiceActivity("interrupted");
+    });
+    session.on("agent_start", (_ctx, agentArg) => {
+      logToServer({ kind: "agent.start", message: agentArg.name });
+    });
+    session.on("agent_end", (_ctx, agentArg, output) => {
+      logToServer({
+        kind: "agent.end",
+        message: agentArg.name,
+        result: String(output ?? "").slice(0, 200),
+      });
     });
 
     // Raw transport events let us see what the user said (transcription) and
@@ -309,10 +332,13 @@ export function useVoice(): VoiceController {
 
     try {
       await session.connect({ apiKey });
+      sessionRef.current = session;
+      setVoiceSession(session);
       actions.setVoiceConnected(true);
       actions.systemMessage("Voice connected.");
     } catch (err) {
       sessionRef.current = null;
+      setVoiceSession(null);
       reportFailure("session.connect", err);
     }
   }, [agent, actions]);
@@ -321,6 +347,7 @@ export function useVoice(): VoiceController {
     const session = sessionRef.current;
     if (!session) return;
     sessionRef.current = null;
+    setVoiceSession(null);
     try {
       session.close();
     } finally {
