@@ -119,38 +119,40 @@ export function Sidebar() {
         </div>
       ) : null}
 
-      {state.toolCalls.length > 0 ? (
-        <div className="section">
-          <h2>Tools (this turn)</h2>
-          <ul className="tool-list">
-            {state.toolCalls.map((t) => (
-              <li key={t.id}>
-                <span>{t.title}</span>
-                <span className={`status ${t.status}`}>{t.status}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-
-      <div className="transcript" ref={transcriptRef}>
-        {state.transcript.length === 0 ? (
-          <div
-            style={{
-              fontSize: 12,
-              color: "#8e8e93",
-              textAlign: "center",
-              padding: "20px 0",
-            }}
-          >
-            Transcript will appear here.
+      <div className="scroll-area" ref={transcriptRef}>
+        {state.toolCalls.length > 0 ? (
+          <div className="section section-inline">
+            <h2>Tools (this turn)</h2>
+            <ul className="tool-list">
+              {state.toolCalls.map((t) => (
+                <li key={t.id}>
+                  <span>{t.title}</span>
+                  <span className={`status ${t.status}`}>{t.status}</span>
+                </li>
+              ))}
+            </ul>
           </div>
         ) : null}
-        {state.transcript.map((e) => (
-          <div key={e.id} className={`entry ${e.kind}`}>
-            {e.text}
-          </div>
-        ))}
+
+        <div className="transcript">
+          {state.transcript.length === 0 ? (
+            <div
+              style={{
+                fontSize: 12,
+                color: "#8e8e93",
+                textAlign: "center",
+                padding: "20px 0",
+              }}
+            >
+              Transcript will appear here.
+            </div>
+          ) : null}
+          {state.transcript.map((e) => (
+            <div key={e.id} className={`entry ${e.kind}`}>
+              {e.text}
+            </div>
+          ))}
+        </div>
       </div>
 
       <div className="composer">

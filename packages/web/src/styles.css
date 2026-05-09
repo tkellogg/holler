@@ -93,9 +93,19 @@ button {
   color: white;
 }
 
-.transcript {
+.scroll-area {
   flex: 1;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.section-inline {
+  /* When inside the scroll area, the tools section just flows; the parent
+     handles scrolling so a long tool list pushes transcript content
+     downward but we can scroll up to see what got pushed off. */
+  border-bottom: 1px solid #e5e5ea;
+}
+.transcript {
   padding: 10px 14px;
   display: flex;
   flex-direction: column;
