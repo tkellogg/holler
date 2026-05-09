@@ -81,7 +81,7 @@ async function start() {
       reply.code(500);
       return { error: "OPENAI_API_KEY not set on server" };
     }
-    const model = process.env.OPENAI_REALTIME_MODEL ?? "gpt-realtime";
+    const model = process.env.OPENAI_REALTIME_MODEL ?? "gpt-realtime-2";
     try {
       const r = await fetch(
         "https://api.openai.com/v1/realtime/client_secrets",
