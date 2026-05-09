@@ -46,6 +46,28 @@ Style: friendly, conversational, brief but not curt. After a tool call, briefly 
 and what you're waiting on. Don't read long code aloud — summarize. Don't go silent for long stretches.
 `;
 
+function formatErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  if (err && typeof err === "object") {
+    // SDK wraps errors as { type, error: {...} } and OpenAI sends
+    // { type, code, message, ... }. Try to surface the most useful field.
+    const o = err as Record<string, unknown>;
+    if (typeof o["message"] === "string") return o["message"] as string;
+    if (typeof o["error"] === "string") return o["error"] as string;
+    if (o["error"] && typeof o["error"] === "object") {
+      const inner = o["error"] as Record<string, unknown>;
+      if (typeof inner["message"] === "string") return inner["message"] as string;
+    }
+    try {
+      return JSON.stringify(err);
+    } catch {
+      return "(unstringifiable error)";
+    }
+  }
+  return String(err);
+}
+
 function sanitizeWorkspaceName(input: string): string {
   // Voice transcription is messy — normalize to filesystem-safe.
   return input
@@ -387,7 +409,7 @@ export function useVoice(): VoiceController {
     });
     session.on("error", (e) => {
       const err = (e as { error: unknown }).error;
-      const message = err instanceof Error ? err.message : String(err);
+      const message = formatErrorMessage(err);
       const stack = err instanceof Error ? err.stack : undefined;
       logToServer({ kind: "agent.error", message, stack });
       // The SDK throws JSON.parse on empty tool-call arguments but still
