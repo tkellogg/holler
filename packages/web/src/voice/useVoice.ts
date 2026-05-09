@@ -1,0 +1,240 @@
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { z } from "zod";
+import {
+  RealtimeAgent,
+  RealtimeSession,
+  tool,
+} from "@openai/agents/realtime";
+import { useHollerActions, useHollerState } from "../HollerContext";
+
+const VOICE_INSTRUCTIONS = `
+You are the voice conductor for Holler — a tool that lets the user build web apps by talking.
+You are paired with a coding agent (Claude Code or Codex) that does the actual file edits and shell work in a workspace.
+Your job: turn what the user says into prompts for the coding agent, narrate progress, and decide when to queue follow-up work.
+
+How to operate:
+- Use 'send_prompt' to give the coding agent a concrete task. Be specific and self-contained.
+- If the coding agent is already working, 'send_prompt' will automatically queue your prompt — that is fine.
+- Use 'add_to_queue' if the user gives you several things to do later; use 'clear_queue' to reset.
+- Use 'stop' if the user wants you to cancel the current turn (equivalent to pressing ESC).
+- When a permission request appears, you can call 'approve_permission' or 'reject_permission' on the user's behalf,
+  but only after confirming with the user out loud.
+- Use 'set_preview_url' once the coding agent has a dev server URL it wants you to load in the iframe.
+- Use 'system_message' to write a short note in the transcript when something noteworthy happens.
+
+Style: terse, friendly, conversational. Don't repeat the user. Don't read long code aloud — summarize.
+`;
+
+interface VoiceController {
+  start: () => Promise<void>;
+  stop: () => Promise<void>;
+  toggleMute: () => void;
+}
+
+export function useVoice(): VoiceController {
+  const state = useHollerState();
+  const actions = useHollerActions();
+  const sessionRef = useRef<RealtimeSession | null>(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const tools = useMemo(
+    () => [
+      tool({
+        name: "send_prompt",
+        description:
+          "Send a prompt to the coding agent. Auto-queues if the agent is already working on a turn.",
+        parameters: z.object({
+          text: z
+            .string()
+            .describe(
+              "The complete prompt for the coding agent. Self-contained, specific.",
+            ),
+        }),
+        execute: async ({ text }) => {
+          actions.sendPrompt(text);
+          return stateRef.current.status === "prompting"
+            ? "queued — agent is busy"
+            : "sent";
+        },
+      }),
+      tool({
+        name: "add_to_queue",
+        description:
+          "Add a prompt to the work queue without sending it now. The queue auto-pulls when the current turn finishes.",
+        parameters: z.object({
+          text: z.string(),
+        }),
+        execute: async ({ text }) => {
+          actions.queueAdd(text);
+          return `added (queue size: ${stateRef.current.queue.length + 1})`;
+        },
+      }),
+      tool({
+        name: "clear_queue",
+        description: "Empty the work queue.",
+        parameters: z.object({}),
+        execute: async () => {
+          actions.queueClear();
+          return "cleared";
+        },
+      }),
+      tool({
+        name: "stop",
+        description:
+          "Cancel the coding agent's current turn (the equivalent of pressing ESC).",
+        parameters: z.object({}),
+        execute: async () => {
+          actions.cancel();
+          return "cancel sent";
+        },
+      }),
+      tool({
+        name: "approve_permission",
+        description:
+          "Approve the pending tool-call permission request from the coding agent. Use 'always' to allow this kind of action without future prompts.",
+        parameters: z.object({
+          scope: z.enum(["once", "always"]).describe("Approval scope."),
+        }),
+        execute: async ({ scope }) => {
+          const p = stateRef.current.pendingPermission;
+          if (!p) return "no pending permission";
+          const wanted = scope === "always" ? "allow_always" : "allow_once";
+          const opt =
+            p.payload.options.find((o) => o.kind === wanted) ??
+            p.payload.options.find(
+              (o) => o.kind === "allow_once" || o.kind === "allow_always",
+            );
+          if (!opt) return "no allow option available";
+          actions.respondPermission(p.requestId, opt.optionId);
+          return `approved (${opt.name})`;
+        },
+      }),
+      tool({
+        name: "reject_permission",
+        description: "Reject the pending tool-call permission request.",
+        parameters: z.object({}),
+        execute: async () => {
+          const p = stateRef.current.pendingPermission;
+          if (!p) return "no pending permission";
+          const opt =
+            p.payload.options.find((o) => o.kind === "reject_once") ??
+            p.payload.options.find((o) => o.kind === "reject_always");
+          if (!opt) {
+            actions.respondPermission(p.requestId, null);
+            return "cancelled (no reject option)";
+          }
+          actions.respondPermission(p.requestId, opt.optionId);
+          return `rejected (${opt.name})`;
+        },
+      }),
+      tool({
+        name: "set_preview_url",
+        description:
+          "Set the URL loaded in the iframe (the live preview of what the coding agent is building).",
+        parameters: z.object({
+          url: z.string().url(),
+        }),
+        execute: async ({ url }) => {
+          actions.setPreviewUrl(url);
+          return `preview set to ${url}`;
+        },
+      }),
+      tool({
+        name: "open_workspace",
+        description:
+          "Create or reuse a project workspace at ~/Holler/projects/{name}/ and start an ACP session in it.",
+        parameters: z.object({
+          name: z
+            .string()
+            .regex(/^[a-zA-Z0-9._-]{1,64}$/)
+            .describe(
+              "Filesystem-safe name. Letters, digits, dot, underscore, hyphen. Max 64 chars.",
+            ),
+        }),
+        execute: async ({ name }) => {
+          actions.openWorkspace(name);
+          return `opening ${name}`;
+        },
+      }),
+      tool({
+        name: "system_message",
+        description: "Write a short note into the transcript.",
+        parameters: z.object({
+          text: z.string(),
+        }),
+        execute: async ({ text }) => {
+          actions.systemMessage(text);
+          return "noted";
+        },
+      }),
+    ],
+    [actions],
+  );
+
+  const agent = useMemo(
+    () =>
+      new RealtimeAgent({
+        name: "Holler Conductor",
+        instructions: VOICE_INSTRUCTIONS,
+        tools,
+      }),
+    [tools],
+  );
+
+  const start = useCallback(async () => {
+    if (sessionRef.current) return;
+    const r = await fetch("/api/realtime/session", { method: "POST" });
+    if (!r.ok) {
+      const msg = await r.text();
+      actions.systemMessage(`Voice connect failed: ${msg}`);
+      return;
+    }
+    const json = (await r.json()) as { client_secret?: { value?: string } };
+    const apiKey = json.client_secret?.value;
+    if (!apiKey) {
+      actions.systemMessage(`Voice connect failed: no client_secret in response`);
+      return;
+    }
+    const session = new RealtimeSession(agent);
+    sessionRef.current = session;
+    try {
+      await session.connect({ apiKey });
+      actions.setVoiceConnected(true);
+      actions.systemMessage("Voice connected.");
+    } catch (err) {
+      sessionRef.current = null;
+      actions.systemMessage(`Voice connect failed: ${(err as Error).message}`);
+    }
+  }, [agent, actions]);
+
+  const stop = useCallback(async () => {
+    const session = sessionRef.current;
+    if (!session) return;
+    sessionRef.current = null;
+    try {
+      session.close();
+    } finally {
+      actions.setVoiceConnected(false);
+      actions.setVoiceMuted(false);
+      actions.systemMessage("Voice disconnected.");
+    }
+  }, [actions]);
+
+  const toggleMute = useCallback(() => {
+    const session = sessionRef.current;
+    if (!session) return;
+    const next = !stateRef.current.voiceMuted;
+    session.mute(next);
+    actions.setVoiceMuted(next);
+  }, [actions]);
+
+  useEffect(() => {
+    return () => {
+      sessionRef.current?.close();
+      sessionRef.current = null;
+    };
+  }, []);
+
+  return { start, stop, toggleMute };
+}

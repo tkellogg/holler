@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useHollerActions, useHollerState } from "../HollerContext";
+import { VoiceControls } from "./VoiceControls";
 
 export function Sidebar() {
   const state = useHollerState();
@@ -78,6 +79,8 @@ export function Sidebar() {
           </div>
         </div>
       )}
+
+      <VoiceControls />
 
       {state.queue.length > 0 ? (
         <div className="section">
