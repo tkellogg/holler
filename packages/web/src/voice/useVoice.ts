@@ -326,6 +326,10 @@ export function useVoice(): VoiceController {
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
+    actions.setVoiceConnectionStatus(
+      reconnectAttemptRef.current > 0 ? "reconnecting" : "connecting",
+      reconnectAttemptRef.current,
+    );
     const reportFailure = (where: string, err: unknown) => {
       const message = err instanceof Error ? err.message : String(err);
       const stack = err instanceof Error ? err.stack : undefined;
@@ -412,10 +416,10 @@ export function useVoice(): VoiceController {
         result: String(output ?? "").slice(0, 200),
       });
     });
-    // The transport layer fires this on the underlying WebRTC peer connection
-    // state changes. When the data channel drops mid-session (network glitch,
-    // server hiccup) we tear ourselves down so the user can reconnect.
-    (session as unknown as {
+    // connection_change is a TRANSPORT-layer event, not a session event.
+    // Hook on session.transport so we actually catch WebRTC peer connection
+    // state changes; without this the auto-reconnect never fires.
+    (session.transport as unknown as {
       on: (event: string, fn: (status: string) => void) => void;
     }).on("connection_change", (status: string) => {
       logToServer({ kind: "voice.connection_change", message: status });
@@ -471,6 +475,7 @@ export function useVoice(): VoiceController {
       setVoiceSession(session);
       startHeartbeat(session);
       actions.setVoiceConnected(true);
+      actions.setVoiceConnectionStatus("connected", 0);
       const wasReconnect = reconnectAttemptRef.current > 0;
       reconnectAttemptRef.current = 0;
       if (wasReconnect) {
@@ -511,10 +516,12 @@ export function useVoice(): VoiceController {
       actions.systemMessage(
         "Voice reconnect failed after 5 attempts — click Connect mic to try again.",
       );
+      actions.setVoiceConnectionStatus("disconnected", 0);
       reconnectAttemptRef.current = 0;
       return;
     }
     const delay = Math.min(1000 * 2 ** (attempt - 1), 30_000);
+    actions.setVoiceConnectionStatus("reconnecting", attempt);
     actions.systemMessage(
       `Voice dropped — reconnecting (attempt ${attempt}, ${Math.round(delay / 1000)}s)…`,
     );
@@ -537,7 +544,10 @@ export function useVoice(): VoiceController {
     }
     reconnectAttemptRef.current = 0;
     const session = sessionRef.current;
-    if (!session) return;
+    if (!session) {
+      actions.setVoiceConnectionStatus("disconnected", 0);
+      return;
+    }
     sessionRef.current = null;
     setVoiceSession(null);
     stopHeartbeat();
@@ -546,6 +556,7 @@ export function useVoice(): VoiceController {
     } finally {
       actions.setVoiceConnected(false);
       actions.setVoiceMuted(false);
+      actions.setVoiceConnectionStatus("disconnected", 0);
       actions.systemMessage("Voice disconnected.");
     }
   }, [actions, stopHeartbeat]);

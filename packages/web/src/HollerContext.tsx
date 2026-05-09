@@ -32,6 +32,10 @@ interface Actions {
   setVoiceConnected: (connected: boolean) => void;
   setVoice: (voice: string) => void;
   setVoiceActivity: (activity: State["voiceActivity"]) => void;
+  setVoiceConnectionStatus: (
+    status: State["voiceConnectionStatus"],
+    attempt?: number,
+  ) => void;
   systemMessage: (text: string) => void;
 }
 
@@ -44,6 +48,7 @@ export function HollerProvider({ children }: { children: ReactNode }) {
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptRef = useRef(0);
   const explicitlyClosedRef = useRef(false);
+  const lastToolPushRef = useRef(0);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -120,9 +125,28 @@ export function HollerProvider({ children }: { children: ReactNode }) {
             `[system] Workspace ready at ${msg.workspacePath}. Briefly tell the user the workspace is set up and ask what they want to build first.`,
           );
           break;
-        case "session_update":
+        case "session_update": {
           dispatch({ type: "session_update", update: msg.update });
+          // Forward interesting coding-agent events to the voice agent so it
+          // can narrate progress in real time. Throttle to avoid spamming
+          // the model with every chunk during a busy turn.
+          const u = msg.update;
+          if (u.sessionUpdate === "tool_call") {
+            const now = Date.now();
+            if (now - lastToolPushRef.current > 4_000) {
+              lastToolPushRef.current = now;
+              tellVoiceAgent(
+                `[system] Coding agent is now running: ${u.title ?? "(tool)"}. Briefly tell the user what's happening if it's been a while since the last narration.`,
+              );
+            }
+          } else if (u.sessionUpdate === "plan") {
+            const titles = u.entries.slice(0, 5).map((e) => e.content).join("; ");
+            tellVoiceAgent(
+              `[system] Coding agent shared a plan with ${u.entries.length} steps: ${titles}. Summarize it briefly for the user.`,
+            );
+          }
           break;
+        }
         case "permission_request":
           dispatch({
             type: "permission_request",
@@ -221,6 +245,8 @@ export function HollerProvider({ children }: { children: ReactNode }) {
       setVoice: (voice) => dispatch({ type: "set_voice", voice }),
       setVoiceActivity: (activity) =>
         dispatch({ type: "set_voice_activity", activity }),
+      setVoiceConnectionStatus: (status, attempt) =>
+        dispatch({ type: "set_voice_connection_status", status, attempt }),
       systemMessage: (text) => {
         logToServer({ kind: "systemMessage", message: text });
         dispatch({ type: "system_message", text });

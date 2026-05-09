@@ -3,27 +3,44 @@ import { useVoice } from "../voice/useVoice";
 import { VOICES } from "../voice/voices";
 
 export function VoiceControls() {
-  const { voiceConnected, voiceMuted, voice, voiceActivity } =
-    useHollerState();
+  const {
+    voiceConnected,
+    voiceMuted,
+    voice,
+    voiceActivity,
+    voiceConnectionStatus,
+    voiceReconnectAttempt,
+  } = useHollerState();
   const { setVoice } = useHollerActions();
   const { start, stop, toggleMute } = useVoice();
 
-  const activityColor =
-    voiceActivity === "speaking"
-      ? "#34c759"
-      : voiceActivity === "interrupted"
-        ? "#ff9500"
-        : voiceActivity === "user_speaking"
-          ? "#007aff"
-          : "#8e8e93";
-  const activityLabel =
-    voiceActivity === "speaking"
-      ? `Speaking — ${voice}`
-      : voiceActivity === "interrupted"
-        ? "Interrupted"
-        : voiceMuted
-          ? "Muted"
-          : `Listening — ${voice}`;
+  const isReconnecting = voiceConnectionStatus === "reconnecting";
+  const isConnecting = voiceConnectionStatus === "connecting";
+
+  const activityColor = isReconnecting
+    ? "#ff9500"
+    : isConnecting
+      ? "#8e8e93"
+      : voiceActivity === "speaking"
+        ? "#34c759"
+        : voiceActivity === "interrupted"
+          ? "#ff9500"
+          : voiceActivity === "user_speaking"
+            ? "#007aff"
+            : "#8e8e93";
+  const activityLabel = isReconnecting
+    ? `Reconnecting (attempt ${voiceReconnectAttempt}/5)…`
+    : isConnecting
+      ? "Connecting…"
+      : voiceActivity === "speaking"
+        ? `Speaking — ${voice}`
+        : voiceActivity === "interrupted"
+          ? "Interrupted"
+          : voiceMuted
+            ? "Muted"
+            : voiceConnected
+              ? `Listening — ${voice}`
+              : "Disconnected";
 
   return (
     <div className="section">

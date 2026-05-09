@@ -51,6 +51,8 @@ export interface State {
   voiceConnected: boolean;
   voice: string;
   voiceActivity: "idle" | "speaking" | "user_speaking" | "interrupted";
+  voiceConnectionStatus: "disconnected" | "connecting" | "connected" | "reconnecting";
+  voiceReconnectAttempt: number;
 }
 
 export const initialState: State = {
@@ -68,6 +70,8 @@ export const initialState: State = {
   voiceConnected: false,
   voice: "shimmer",
   voiceActivity: "idle",
+  voiceConnectionStatus: "disconnected",
+  voiceReconnectAttempt: 0,
 };
 
 export type Action =
@@ -88,6 +92,7 @@ export type Action =
   | { type: "set_voice_connected"; connected: boolean }
   | { type: "set_voice"; voice: string }
   | { type: "set_voice_activity"; activity: State["voiceActivity"] }
+  | { type: "set_voice_connection_status"; status: State["voiceConnectionStatus"]; attempt?: number | undefined }
   | { type: "system_message"; text: string };
 
 // IDs must stay unique even after HMR reloads this module. Using a stable
@@ -208,6 +213,12 @@ export function reducer(state: State, action: Action): State {
       return { ...state, voice: action.voice };
     case "set_voice_activity":
       return { ...state, voiceActivity: action.activity };
+    case "set_voice_connection_status":
+      return {
+        ...state,
+        voiceConnectionStatus: action.status,
+        voiceReconnectAttempt: action.attempt ?? state.voiceReconnectAttempt,
+      };
     case "system_message":
       return {
         ...state,
