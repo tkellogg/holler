@@ -63,6 +63,9 @@ export function useVoice(): VoiceController {
   const actions = useHollerActions();
   const sessionRef = useRef<RealtimeSession | null>(null);
   const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectAttemptRef = useRef(0);
+  const explicitlyClosedRef = useRef(false);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -286,8 +289,43 @@ export function useVoice(): VoiceController {
     [tools, state.voice],
   );
 
+  const buildReconnectContext = (): string => {
+    const s = stateRef.current;
+    const lines: string[] = [
+      "[system] You were just reconnected after a network drop. Don't say anything about reconnecting unless the user asks. Here's the context so you can pick up naturally:",
+    ];
+    if (s.workspacePath) {
+      lines.push(`Active workspace: ${s.workspacePath} (sessionId: ${s.sessionId ?? "unknown"})`);
+    } else {
+      lines.push("No workspace is open yet.");
+    }
+    if (s.queue.length > 0) {
+      lines.push(`Work queue (${s.queue.length} pending):`);
+      for (const q of s.queue) lines.push(`  - ${q.text.slice(0, 120)}`);
+    }
+    if (s.toolCalls.length > 0) {
+      const recent = s.toolCalls.slice(-5);
+      lines.push("Recent coding-agent tool calls:");
+      for (const t of recent) lines.push(`  - ${t.title} (${t.status})`);
+    }
+    const recentTranscript = s.transcript.slice(-15);
+    if (recentTranscript.length > 0) {
+      lines.push("Recent transcript (last 15 entries):");
+      for (const e of recentTranscript) {
+        lines.push(`  [${e.kind}] ${e.text.slice(0, 200)}`);
+      }
+    }
+    lines.push("End of context. Wait for the user to speak; only respond if asked.");
+    return lines.join("\n");
+  };
+
   const start = useCallback(async () => {
     if (sessionRef.current) return;
+    explicitlyClosedRef.current = false;
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
     const reportFailure = (where: string, err: unknown) => {
       const message = err instanceof Error ? err.message : String(err);
       const stack = err instanceof Error ? err.stack : undefined;
@@ -382,13 +420,13 @@ export function useVoice(): VoiceController {
     }).on("connection_change", (status: string) => {
       logToServer({ kind: "voice.connection_change", message: status });
       if (status === "disconnected") {
-        actions.systemMessage("Voice session disconnected — click Connect mic to resume.");
         sessionRef.current = null;
         setVoiceSession(null);
         stopHeartbeat();
         actions.setVoiceConnected(false);
         actions.setVoiceMuted(false);
         actions.setVoiceActivity("idle");
+        scheduleReconnect();
       }
     });
 
@@ -433,15 +471,71 @@ export function useVoice(): VoiceController {
       setVoiceSession(session);
       startHeartbeat(session);
       actions.setVoiceConnected(true);
-      actions.systemMessage("Voice connected.");
+      const wasReconnect = reconnectAttemptRef.current > 0;
+      reconnectAttemptRef.current = 0;
+      if (wasReconnect) {
+        // Inject prior context as a non-response-triggering message so the
+        // model picks up where it left off without saying anything yet.
+        const context = buildReconnectContext();
+        try {
+          (session.transport as unknown as {
+            sendMessage: (
+              m: string,
+              o: Record<string, unknown>,
+              opts?: { triggerResponse?: boolean },
+            ) => void;
+          }).sendMessage(context, {}, { triggerResponse: false });
+          logToServer({ kind: "voice.context_replayed", message: `${context.length}b` });
+          actions.systemMessage("Voice reconnected — prior context replayed.");
+        } catch (err) {
+          const m = err instanceof Error ? err.message : String(err);
+          logToServer({ kind: "voice.context_replay_error", message: m });
+          actions.systemMessage("Voice reconnected (context replay failed).");
+        }
+      } else {
+        actions.systemMessage("Voice connected.");
+      }
     } catch (err) {
       sessionRef.current = null;
       setVoiceSession(null);
       reportFailure("session.connect", err);
+      scheduleReconnect();
     }
   }, [agent, actions, startHeartbeat]);
 
+  const scheduleReconnect = useCallback(() => {
+    if (explicitlyClosedRef.current) return;
+    if (reconnectTimerRef.current) return; // already scheduled
+    const attempt = ++reconnectAttemptRef.current;
+    if (attempt > 5) {
+      actions.systemMessage(
+        "Voice reconnect failed after 5 attempts — click Connect mic to try again.",
+      );
+      reconnectAttemptRef.current = 0;
+      return;
+    }
+    const delay = Math.min(1000 * 2 ** (attempt - 1), 30_000);
+    actions.systemMessage(
+      `Voice dropped — reconnecting (attempt ${attempt}, ${Math.round(delay / 1000)}s)…`,
+    );
+    logToServer({
+      kind: "voice.reconnect_scheduled",
+      message: `attempt=${attempt} delay=${delay}ms`,
+    });
+    reconnectTimerRef.current = setTimeout(() => {
+      reconnectTimerRef.current = null;
+      void start();
+    }, delay);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actions]);
+
   const stop = useCallback(async () => {
+    explicitlyClosedRef.current = true;
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    reconnectAttemptRef.current = 0;
     const session = sessionRef.current;
     if (!session) return;
     sessionRef.current = null;
