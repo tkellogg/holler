@@ -7,7 +7,11 @@ import {
 } from "@openai/agents/realtime";
 import { useHollerActions, useHollerState } from "../HollerContext";
 import { logToServer } from "../errorReporting";
-import { setVoiceSession } from "./voiceBridge";
+import {
+  notifyResponseDone,
+  notifyResponseStarted,
+  setVoiceSession,
+} from "./voiceBridge";
 
 const VOICE_INSTRUCTIONS = `
 You are the voice conductor for Holler — a tool that lets the user build web apps by talking.
@@ -447,6 +451,11 @@ export function useVoice(): VoiceController {
         !type.startsWith("output_audio_buffer.")
       ) {
         logToServer({ kind: "transport", type });
+      }
+      if (type === "response.created") {
+        notifyResponseStarted();
+      } else if (type === "response.done") {
+        notifyResponseDone();
       }
       if (
         type === "conversation.item.input_audio_transcription.completed" &&
