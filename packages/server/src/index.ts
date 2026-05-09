@@ -48,7 +48,14 @@ async function start() {
   const fastify = Fastify({ loggerInstance: logger });
   await fastify.register(websocket);
 
-  fastify.get("/healthz", async () => ({ ok: true }));
+  // logLevel "silent" prevents Fastify from emitting the routine
+  // request/response pino lines for this route. Without it, healthz polls
+  // drown out the WS-frame logs that actually matter for debugging.
+  fastify.get(
+    "/healthz",
+    { logLevel: "silent" },
+    async () => ({ ok: true }),
+  );
 
   // Browser error sink. The web app POSTs uncaught errors, unhandled
   // rejections, and console.error/warn here so they land on disk.
@@ -129,9 +136,17 @@ function handleConnection(ws: WebSocket) {
     string,
     (resp: RequestPermissionResponse) => void
   >();
+  const connId = Math.random().toString(36).slice(2, 8);
+  logger.info({ connId }, "[ws] connection opened");
 
   const send = (msg: ServerMessage) => {
     if (ws.readyState === ws.OPEN) {
+      // Log a compact summary; session_update is high-volume, so condense it.
+      const summary =
+        msg.type === "session_update"
+          ? `session_update:${msg.update.sessionUpdate}`
+          : msg.type;
+      logger.info({ connId, msg: summary }, "[ws] → client");
       ws.send(JSON.stringify(msg));
     }
   };
@@ -144,6 +159,10 @@ function handleConnection(ws: WebSocket) {
       send({ type: "error", message: "invalid JSON" });
       return;
     }
+    logger.info(
+      { connId, msg: msg.type, raw: raw.slice(0, 200) },
+      "[ws] ← client",
+    );
 
     switch (msg.type) {
       case "ping":
@@ -230,7 +249,11 @@ function handleConnection(ws: WebSocket) {
   ws.on("message", (data: Buffer) => {
     void handle(data.toString());
   });
-  ws.on("close", () => {
+  ws.on("close", (code: number, reason: Buffer) => {
+    logger.info(
+      { connId, code, reason: reason.toString() },
+      "[ws] connection closed",
+    );
     void session?.close();
     session = null;
     // Reject any pending permission prompts so the agent's promise resolves.

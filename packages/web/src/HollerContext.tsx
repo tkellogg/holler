@@ -54,6 +54,7 @@ export function HollerProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "error", message: m });
       return;
     }
+    logToServer({ kind: "ws.send", message: msg.type });
     ws.send(JSON.stringify(msg));
   }, []);
 
@@ -100,6 +101,13 @@ export function HollerProvider({ children }: { children: ReactNode }) {
     };
     ws.onmessage = (e) => {
       const msg = JSON.parse(e.data) as ServerMessage;
+      logToServer({
+        kind: "ws.recv",
+        message:
+          msg.type === "session_update"
+            ? `session_update:${msg.update.sessionUpdate}`
+            : msg.type,
+      });
       switch (msg.type) {
         case "workspace_opened":
           dispatch({

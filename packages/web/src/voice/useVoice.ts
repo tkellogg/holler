@@ -276,6 +276,16 @@ export function useVoice(): VoiceController {
     // when the model decides not to call a tool / respond at all.
     session.on("transport_event", (event) => {
       const type = (event as { type?: string }).type;
+      // Log every event type so we can see exactly what OpenAI emits when
+      // the agent appears to stall. Excludes high-volume audio deltas.
+      if (
+        type &&
+        !type.startsWith("response.audio.delta") &&
+        !type.startsWith("response.audio_transcript.delta") &&
+        !type.startsWith("output_audio_buffer.")
+      ) {
+        logToServer({ kind: "transport", type });
+      }
       if (
         type === "conversation.item.input_audio_transcription.completed" &&
         typeof (event as { transcript?: unknown }).transcript === "string"
