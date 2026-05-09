@@ -253,17 +253,19 @@ export function useVoice(): VoiceController {
       tool({
         name: "get_recent_activity",
         description:
-          "Get the last N entries from the transcript so you know what's been said and done. Useful for catching up after silence or answering 'what just happened'.",
+          "Get the last N entries from the transcript so you know what's been said and done. Useful for catching up after silence or answering 'what just happened'. Defaults to 10 entries if count is omitted.",
         parameters: z.object({
           count: z
             .number()
             .int()
             .min(1)
             .max(50)
-            .describe("How many recent entries to return."),
+            .optional()
+            .describe("How many recent entries to return. Defaults to 10."),
         }),
         execute: async ({ count }) => {
-          const recent = stateRef.current.transcript.slice(-count);
+          const n = count ?? 10;
+          const recent = stateRef.current.transcript.slice(-n);
           return JSON.stringify(
             recent.map((e) => ({ kind: e.kind, text: e.text.slice(0, 200) })),
           );
@@ -342,7 +344,13 @@ export function useVoice(): VoiceController {
       const message = err instanceof Error ? err.message : String(err);
       const stack = err instanceof Error ? err.stack : undefined;
       logToServer({ kind: "agent.error", message, stack });
-      actions.systemMessage(`Voice error: ${message}`);
+      // The SDK throws JSON.parse on empty tool-call arguments but still
+      // dispatches the tool successfully. It's noise, not a real failure.
+      const isBenignToolArgParse =
+        message.includes("JSON.parse") && message.includes("unexpected end");
+      if (!isBenignToolArgParse) {
+        actions.systemMessage(`Voice error: ${message}`);
+      }
     });
     session.on("audio_start", () => {
       logToServer({ kind: "agent.audio_start" });
