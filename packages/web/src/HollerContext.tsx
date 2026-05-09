@@ -135,7 +135,12 @@ export function HollerProvider({ children }: { children: ReactNode }) {
         case "prompt_complete":
           dispatch({ type: "prompt_complete", stopReason: msg.stopReason });
           tellVoiceAgent(
-            `[system] The coding agent finished the current turn (stopReason: ${msg.stopReason}). Tell the user it's done in one short sentence and ask what's next.`,
+            `[system] The coding agent finished the current turn (stopReason: ${msg.stopReason}). ` +
+              `In one short sentence, tell the user it's done and what was accomplished. ` +
+              `If the coding agent mentioned a dev server URL (e.g. http://localhost:5173 or similar), ` +
+              `call set_preview_url so it shows in the iframe. ` +
+              `Then ask what to do next. ` +
+              `If you don't know what just happened, call get_recent_activity to catch up first.`,
           );
           // Auto-pull from queue if there's more work and stop wasn't a cancel.
           if (msg.stopReason !== "cancelled") {

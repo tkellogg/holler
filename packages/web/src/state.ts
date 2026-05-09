@@ -66,7 +66,7 @@ export const initialState: State = {
   previewUrl: "about:blank",
   voiceMuted: false,
   voiceConnected: false,
-  voice: "marin",
+  voice: "shimmer",
   voiceActivity: "idle",
 };
 

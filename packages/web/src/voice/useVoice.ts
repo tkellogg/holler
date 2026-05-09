@@ -197,6 +197,47 @@ export function useVoice(): VoiceController {
           return "noted";
         },
       }),
+      tool({
+        name: "get_status",
+        description:
+          "Check the current state of the coding agent and workspace. Call this when the user asks 'what's happening', 'are you done', 'how's it going', etc.",
+        parameters: z.object({}),
+        execute: async () => {
+          const s = stateRef.current;
+          const recentTools = s.toolCalls.slice(-5).map((t) => `${t.title} (${t.status})`);
+          return JSON.stringify({
+            connection: s.status,
+            workspace: s.workspacePath ?? null,
+            sessionId: s.sessionId ?? null,
+            queueLength: s.queue.length,
+            queue: s.queue.map((q) => q.text.slice(0, 60)),
+            currentToolCalls: recentTools,
+            previewUrl: s.previewUrl,
+            pendingPermission: s.pendingPermission
+              ? s.pendingPermission.payload.toolCall.title
+              : null,
+          });
+        },
+      }),
+      tool({
+        name: "get_recent_activity",
+        description:
+          "Get the last N entries from the transcript so you know what's been said and done. Useful for catching up after silence or answering 'what just happened'.",
+        parameters: z.object({
+          count: z
+            .number()
+            .int()
+            .min(1)
+            .max(50)
+            .describe("How many recent entries to return."),
+        }),
+        execute: async ({ count }) => {
+          const recent = stateRef.current.transcript.slice(-count);
+          return JSON.stringify(
+            recent.map((e) => ({ kind: e.kind, text: e.text.slice(0, 200) })),
+          );
+        },
+      }),
     ],
     [actions],
   );
@@ -293,6 +334,22 @@ export function useVoice(): VoiceController {
         message: agentArg.name,
         result: String(output ?? "").slice(0, 200),
       });
+    });
+    // The transport layer fires this on the underlying WebRTC peer connection
+    // state changes. When the data channel drops mid-session (network glitch,
+    // server hiccup) we tear ourselves down so the user can reconnect.
+    (session as unknown as {
+      on: (event: string, fn: (status: string) => void) => void;
+    }).on("connection_change", (status: string) => {
+      logToServer({ kind: "voice.connection_change", message: status });
+      if (status === "disconnected") {
+        actions.systemMessage("Voice session disconnected — click Connect mic to resume.");
+        sessionRef.current = null;
+        setVoiceSession(null);
+        actions.setVoiceConnected(false);
+        actions.setVoiceMuted(false);
+        actions.setVoiceActivity("idle");
+      }
     });
 
     // Raw transport events let us see what the user said (transcription) and
