@@ -1,1 +1,193 @@
-console.log("Holler server — placeholder. ACP bridge not yet wired.");
+import "dotenv/config";
+import { mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import Fastify from "fastify";
+import websocket from "@fastify/websocket";
+import type { WebSocket } from "ws";
+import type {
+  ClientMessage,
+  ServerMessage,
+} from "@holler/shared";
+import type { RequestPermissionResponse } from "@agentclientprotocol/sdk";
+import { AcpSession } from "./acp-session.js";
+
+const PORT = Number(process.env.PORT ?? 3001);
+const PROJECTS_ROOT = join(homedir(), "Holler", "projects");
+
+function isSafeWorkspaceName(name: string): boolean {
+  return /^[a-zA-Z0-9._-]{1,64}$/.test(name) && name !== "." && name !== "..";
+}
+
+async function start() {
+  const fastify = Fastify({ logger: { level: "info" } });
+  await fastify.register(websocket);
+
+  fastify.get("/healthz", async () => ({ ok: true }));
+
+  // OpenAI ephemeral key endpoint for the browser Realtime SDK.
+  // The browser exchanges this short-lived token for a WebRTC session with
+  // OpenAI directly; the long-lived OPENAI_API_KEY never leaves the server.
+  fastify.post("/api/realtime/session", async (req, reply) => {
+    const apiKey = process.env.OPENAI_API_KEY;
+    if (!apiKey) {
+      reply.code(500);
+      return { error: "OPENAI_API_KEY not set on server" };
+    }
+    const model = process.env.OPENAI_REALTIME_MODEL ?? "gpt-realtime";
+    try {
+      const r = await fetch("https://api.openai.com/v1/realtime/sessions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ model, voice: "alloy" }),
+      });
+      if (!r.ok) {
+        reply.code(r.status);
+        return { error: await r.text() };
+      }
+      return await r.json();
+    } catch (err) {
+      reply.code(500);
+      return { error: (err as Error).message };
+    }
+  });
+
+  fastify.register(async (app) => {
+    app.get("/ws", { websocket: true }, (socket /* WebSocket */) => {
+      handleConnection(socket as unknown as WebSocket);
+    });
+  });
+
+  await fastify.listen({ port: PORT, host: "127.0.0.1" });
+  fastify.log.info(`Holler server listening on http://127.0.0.1:${PORT}`);
+}
+
+function handleConnection(ws: WebSocket) {
+  let session: AcpSession | null = null;
+  // Pending permission requests keyed by requestId.
+  const pendingPermissions = new Map<
+    string,
+    (resp: RequestPermissionResponse) => void
+  >();
+
+  const send = (msg: ServerMessage) => {
+    if (ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify(msg));
+    }
+  };
+
+  const handle = async (raw: string) => {
+    let msg: ClientMessage;
+    try {
+      msg = JSON.parse(raw) as ClientMessage;
+    } catch {
+      send({ type: "error", message: "invalid JSON" });
+      return;
+    }
+
+    switch (msg.type) {
+      case "ping":
+        send({ type: "pong" });
+        return;
+
+      case "open_workspace": {
+        if (session) {
+          send({ type: "error", message: "workspace already open" });
+          return;
+        }
+        if (!isSafeWorkspaceName(msg.name)) {
+          send({ type: "error", message: `invalid workspace name: ${msg.name}` });
+          return;
+        }
+        const workspacePath = join(PROJECTS_ROOT, msg.name);
+        await mkdir(workspacePath, { recursive: true });
+        session = new AcpSession(workspacePath, {
+          onSessionUpdate: (update) => send({ type: "session_update", update }),
+          onPermissionRequest: (payload, requestId) =>
+            new Promise<RequestPermissionResponse>((resolve) => {
+              pendingPermissions.set(requestId, resolve);
+              send({ type: "permission_request", requestId, payload });
+            }),
+          onLog: (m) => console.log(m),
+        });
+        try {
+          const opened = await session.open();
+          send({
+            type: "workspace_opened",
+            sessionId: opened.sessionId,
+            workspacePath,
+            availableCommands: opened.availableCommands,
+          });
+        } catch (err) {
+          session = null;
+          send({ type: "error", message: (err as Error).message });
+        }
+        return;
+      }
+
+      case "send_prompt": {
+        if (!session) {
+          send({ type: "error", message: "no workspace open" });
+          return;
+        }
+        try {
+          const stopReason = await session.sendPrompt(msg.text);
+          send({ type: "prompt_complete", stopReason });
+        } catch (err) {
+          send({ type: "error", message: (err as Error).message });
+        }
+        return;
+      }
+
+      case "cancel": {
+        if (!session) return;
+        await session.cancel();
+        return;
+      }
+
+      case "permission_response": {
+        const resolve = pendingPermissions.get(msg.requestId);
+        if (!resolve) {
+          send({
+            type: "error",
+            message: `unknown permission requestId: ${msg.requestId}`,
+          });
+          return;
+        }
+        pendingPermissions.delete(msg.requestId);
+        if (msg.optionId === null) {
+          resolve({ outcome: { outcome: "cancelled" } });
+        } else {
+          resolve({
+            outcome: { outcome: "selected", optionId: msg.optionId },
+          });
+        }
+        return;
+      }
+    }
+  };
+
+  ws.on("message", (data: Buffer) => {
+    void handle(data.toString());
+  });
+  ws.on("close", () => {
+    void session?.close();
+    session = null;
+    // Reject any pending permission prompts so the agent's promise resolves.
+    for (const [, resolve] of pendingPermissions) {
+      resolve({ outcome: { outcome: "cancelled" } });
+    }
+    pendingPermissions.clear();
+  });
+  ws.on("error", (err: Error) => {
+    console.error("[ws] error:", err);
+  });
+}
+
+start().catch((err) => {
+  console.error("server failed to start:", err);
+  process.exit(1);
+});

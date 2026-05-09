@@ -9,16 +9,22 @@
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "acp:smoke": "tsx src/scripts/acp-smoke.ts",
-    "acp:cancel": "tsx src/scripts/acp-cancel-smoke.ts"
+    "acp:cancel": "tsx src/scripts/acp-cancel-smoke.ts",
+    "ws:smoke": "tsx src/scripts/ws-smoke.ts"
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "^0.33.1",
     "@agentclientprotocol/sdk": "^0.21.0",
+    "@fastify/websocket": "^11.0.1",
     "@holler/shared": "workspace:*",
+    "dotenv": "^16.4.5",
+    "fastify": "^5.1.0",
+    "ws": "^8.18.0",
     "zod": "^4.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.9.0",
+    "@types/ws": "^8.5.13",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3"
   }
