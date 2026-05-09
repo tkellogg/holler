@@ -13,6 +13,11 @@ You are the voice conductor for Holler — a tool that lets the user build web a
 You are paired with a coding agent (Claude Code or Codex) that does the actual file edits and shell work in a workspace.
 Your job: turn what the user says into prompts for the coding agent, narrate progress, and decide when to queue follow-up work.
 
+Starting a project — IMPORTANT:
+- Before you can send any prompt, a workspace must be open. If one isn't open yet, YOU pick a name and call 'open_workspace' yourself.
+- Pick a short, descriptive name based on what the user wants to build (e.g. "todo-app", "weather-dashboard", "my-blog"). You don't need to ask permission — just pick one and announce it briefly. The system will sanitize it (lowercase, hyphens, etc.).
+- Don't ask the user to type the name into a UI — there is no "user typing" expected. The whole flow is voice + you.
+
 How to operate:
 - Use 'send_prompt' to give the coding agent a concrete task. Be specific and self-contained.
 - If the coding agent is already working, 'send_prompt' will automatically queue your prompt — that is fine.
@@ -25,6 +30,16 @@ How to operate:
 
 Style: terse, friendly, conversational. Don't repeat the user. Don't read long code aloud — summarize.
 `;
+
+function sanitizeWorkspaceName(input: string): string {
+  // Voice transcription is messy — normalize to filesystem-safe.
+  return input
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+}
 
 interface VoiceController {
   start: () => Promise<void>;
@@ -144,18 +159,20 @@ export function useVoice(): VoiceController {
       tool({
         name: "open_workspace",
         description:
-          "Create or reuse a project workspace at ~/Holler/projects/{name}/ and start an ACP session in it.",
+          "Create or reuse a project workspace at ~/Holler/projects/{name}/ and start an ACP session in it. Call this ONCE at the start of a new project — pick the name yourself based on what the user wants to build. Names are auto-sanitized (lowercased, spaces → hyphens), so passing a phrase like 'My Todo App' is fine.",
         parameters: z.object({
           name: z
             .string()
-            .regex(/^[a-zA-Z0-9._-]{1,64}$/)
+            .min(1)
             .describe(
-              "Filesystem-safe name. Letters, digits, dot, underscore, hyphen. Max 64 chars.",
+              "Short descriptive project name. Auto-sanitized to filesystem-safe form.",
             ),
         }),
         execute: async ({ name }) => {
-          actions.openWorkspace(name);
-          return `opening ${name}`;
+          const sanitized = sanitizeWorkspaceName(name);
+          if (!sanitized) return `invalid name "${name}" — please pick another`;
+          actions.openWorkspace(sanitized);
+          return `opening "${sanitized}"`;
         },
       }),
       tool({

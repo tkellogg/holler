@@ -127,6 +127,7 @@ export function HollerProvider({ children }: { children: ReactNode }) {
   const actions: Actions = useMemo(
     () => ({
       openWorkspace: (name: string) => {
+        dispatch({ type: "set_workspace_name", name });
         dispatch({ type: "set_status", status: "opening_workspace" });
         send({ type: "open_workspace", name });
       },
