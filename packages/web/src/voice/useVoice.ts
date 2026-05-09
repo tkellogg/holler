@@ -62,8 +62,37 @@ export function useVoice(): VoiceController {
   const state = useHollerState();
   const actions = useHollerActions();
   const sessionRef = useRef<RealtimeSession | null>(null);
+  const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
+
+  const stopHeartbeat = useCallback(() => {
+    if (heartbeatRef.current) {
+      clearInterval(heartbeatRef.current);
+      heartbeatRef.current = null;
+    }
+  }, []);
+
+  const startHeartbeat = useCallback((session: RealtimeSession) => {
+    stopHeartbeat();
+    // Send a no-op session.update every 15s. The Realtime data channel
+    // shares its UDP peer connection with the audio media; if both go
+    // silent for ~30s, NAT mappings expire and the channel dies without
+    // any close event. The server acks with session.updated, giving us
+    // bidirectional traffic.
+    heartbeatRef.current = setInterval(() => {
+      try {
+        session.transport.sendEvent({
+          type: "session.update",
+          session: {},
+        });
+        logToServer({ kind: "voice.heartbeat" });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        logToServer({ kind: "voice.heartbeat_error", message });
+      }
+    }, 15_000);
+  }, [stopHeartbeat]);
 
   const tools = useMemo(
     () => [
@@ -346,6 +375,7 @@ export function useVoice(): VoiceController {
         actions.systemMessage("Voice session disconnected — click Connect mic to resume.");
         sessionRef.current = null;
         setVoiceSession(null);
+        stopHeartbeat();
         actions.setVoiceConnected(false);
         actions.setVoiceMuted(false);
         actions.setVoiceActivity("idle");
@@ -391,6 +421,7 @@ export function useVoice(): VoiceController {
       await session.connect({ apiKey });
       sessionRef.current = session;
       setVoiceSession(session);
+      startHeartbeat(session);
       actions.setVoiceConnected(true);
       actions.systemMessage("Voice connected.");
     } catch (err) {
@@ -398,13 +429,14 @@ export function useVoice(): VoiceController {
       setVoiceSession(null);
       reportFailure("session.connect", err);
     }
-  }, [agent, actions]);
+  }, [agent, actions, startHeartbeat]);
 
   const stop = useCallback(async () => {
     const session = sessionRef.current;
     if (!session) return;
     sessionRef.current = null;
     setVoiceSession(null);
+    stopHeartbeat();
     try {
       session.close();
     } finally {
@@ -412,7 +444,7 @@ export function useVoice(): VoiceController {
       actions.setVoiceMuted(false);
       actions.systemMessage("Voice disconnected.");
     }
-  }, [actions]);
+  }, [actions, stopHeartbeat]);
 
   const toggleMute = useCallback(() => {
     const session = sessionRef.current;
@@ -424,10 +456,12 @@ export function useVoice(): VoiceController {
 
   useEffect(() => {
     return () => {
+      stopHeartbeat();
       sessionRef.current?.close();
       sessionRef.current = null;
+      setVoiceSession(null);
     };
-  }, []);
+  }, [stopHeartbeat]);
 
   return { start, stop, toggleMute };
 }
