@@ -29,6 +29,7 @@ interface Actions {
   setWorkspaceName: (name: string) => void;
   setVoiceMuted: (muted: boolean) => void;
   setVoiceConnected: (connected: boolean) => void;
+  setVoice: (voice: string) => void;
   systemMessage: (text: string) => void;
 }
 
@@ -165,6 +166,7 @@ export function HollerProvider({ children }: { children: ReactNode }) {
       setVoiceMuted: (muted) => dispatch({ type: "set_voice_muted", muted }),
       setVoiceConnected: (connected) =>
         dispatch({ type: "set_voice_connected", connected }),
+      setVoice: (voice) => dispatch({ type: "set_voice", voice }),
       systemMessage: (text) => {
         logToServer({ kind: "systemMessage", message: text });
         dispatch({ type: "system_message", text });

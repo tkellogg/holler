@@ -49,6 +49,7 @@ export interface State {
   previewUrl: string;
   voiceMuted: boolean;
   voiceConnected: boolean;
+  voice: string;
 }
 
 export const initialState: State = {
@@ -64,6 +65,7 @@ export const initialState: State = {
   previewUrl: "about:blank",
   voiceMuted: false,
   voiceConnected: false,
+  voice: "marin",
 };
 
 export type Action =
@@ -82,6 +84,7 @@ export type Action =
   | { type: "set_preview_url"; url: string }
   | { type: "set_voice_muted"; muted: boolean }
   | { type: "set_voice_connected"; connected: boolean }
+  | { type: "set_voice"; voice: string }
   | { type: "system_message"; text: string };
 
 let nextEntryId = 0;
@@ -193,6 +196,8 @@ export function reducer(state: State, action: Action): State {
       return { ...state, voiceMuted: action.muted };
     case "set_voice_connected":
       return { ...state, voiceConnected: action.connected };
+    case "set_voice":
+      return { ...state, voice: action.voice };
     case "system_message":
       return {
         ...state,

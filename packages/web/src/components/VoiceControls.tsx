@@ -1,13 +1,37 @@
-import { useHollerState } from "../HollerContext";
+import { useHollerActions, useHollerState } from "../HollerContext";
 import { useVoice } from "../voice/useVoice";
+import { VOICES } from "../voice/voices";
 
 export function VoiceControls() {
-  const { voiceConnected, voiceMuted } = useHollerState();
+  const { voiceConnected, voiceMuted, voice } = useHollerState();
+  const { setVoice } = useHollerActions();
   const { start, stop, toggleMute } = useVoice();
 
   return (
     <div className="section">
       <h2>Voice</h2>
+      <div className="row" style={{ marginBottom: 6 }}>
+        <select
+          value={voice}
+          onChange={(e) => setVoice(e.target.value)}
+          disabled={voiceConnected}
+          style={{
+            flex: 1,
+            fontSize: 13,
+            padding: "6px 8px",
+            borderRadius: 6,
+            border: "1px solid #d1d1d6",
+            background: voiceConnected ? "#f2f2f7" : "#fff",
+            color: voiceConnected ? "#8e8e93" : "#1c1c1e",
+          }}
+        >
+          {VOICES.map((v) => (
+            <option key={v} value={v}>
+              {v}
+            </option>
+          ))}
+        </select>
+      </div>
       <div className="row">
         {voiceConnected ? (
           <>
@@ -23,10 +47,7 @@ export function VoiceControls() {
             </button>
           </>
         ) : (
-          <button
-            onClick={() => void start()}
-            style={{ flex: 1 }}
-          >
+          <button onClick={() => void start()} style={{ flex: 1 }}>
             Connect mic
           </button>
         )}
@@ -35,8 +56,8 @@ export function VoiceControls() {
         {voiceConnected
           ? voiceMuted
             ? "Muted"
-            : "Listening — talk to the agent"
-          : "Click to start a Realtime voice session"}
+            : `Listening — ${voice}`
+          : "Pick a voice, then click Connect mic"}
       </div>
     </div>
   );

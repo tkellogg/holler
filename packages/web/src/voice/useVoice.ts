@@ -195,9 +195,10 @@ export function useVoice(): VoiceController {
       new RealtimeAgent({
         name: "Holler Conductor",
         instructions: VOICE_INSTRUCTIONS,
+        voice: state.voice,
         tools,
       }),
-    [tools],
+    [tools, state.voice],
   );
 
   const start = useCallback(async () => {
